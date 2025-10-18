@@ -1,0 +1,57 @@
+version: "3.8"
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: news-postgres
+    environment:
+      POSTGRES_USER: newsuser
+      POSTGRES_PASSWORD: newspass123
+      POSTGRES_DB: newsdb
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./database/schema.sql:/docker-entrypoint-initdb.d/schema.sql
+    ports:
+      - "5433:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U newsuser -d newsdb"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  perplexity-search:
+    build: .
+    container_name: news-search
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./modules:/app/modules
+      - ./scripts:/app/scripts
+      - ./config:/app/config
+    depends_on:
+      postgres:
+        condition: service_healthy
+    stdin_open: true
+    tty: true
+
+  streamlit-app:
+    build: .
+    container_name: news-streamlit
+    command: streamlit run app.py --server.port=8501 --server.address=0.0.0.0
+    env_file:
+      - .env
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./app.py:/app/app.py
+      - ./modules:/app/modules
+      - ./scripts:/app/scripts
+      - ./config:/app/config
+      - ./database:/app/database
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  postgres_data:
