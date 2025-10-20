@@ -12,8 +12,8 @@ ROOT_DIR = Path(__file__).parent.parent
 sys.path.insert(0, str(ROOT_DIR))
 
 from modules.perplexity_search import PerplexitySearcher
+from modules.google_search import GoogleSearcher
 from config.newspapers import NEWSPAPERS
-from config.keywords import KEYWORDS_FINANCIAL, KEYWORDS_DEMOGRAPHIC
 from scripts.init_database import init_database
 import psycopg2
 from datetime import datetime
@@ -45,6 +45,55 @@ def get_db_connection():
         user=os.getenv('POSTGRES_USER', 'newsuser'),
         password=os.getenv('POSTGRES_PASSWORD', 'newspass123')
     )
+
+
+def get_active_keywords(conn):
+    """Obtiene keywords activas desde la base de datos"""
+    cursor = conn.cursor()
+
+    try:
+        cursor.execute("""
+            SELECT id, keyword, category
+            FROM keywords
+            WHERE active = TRUE
+            ORDER BY category, keyword
+        """)
+        results = cursor.fetchall()
+        cursor.close()
+
+        # Organizar por categoría
+        keywords_by_category = {}
+        for kid, keyword, category in results:
+            if category not in keywords_by_category:
+                keywords_by_category[category] = []
+            keywords_by_category[category].append({'id': kid, 'keyword': keyword})
+
+        return keywords_by_category
+    except Exception as e:
+        cursor.close()
+        st.error(f"Error al cargar keywords: {e}")
+        return {}
+
+
+def update_keyword_usage(conn, keyword_ids):
+    """Actualiza contador de uso de keywords"""
+    cursor = conn.cursor()
+
+    try:
+        for kid in keyword_ids:
+            cursor.execute("""
+                UPDATE keywords
+                SET usage_count = usage_count + 1,
+                    last_used = CURRENT_TIMESTAMP
+                WHERE id = %s
+            """, (kid,))
+
+        conn.commit()
+        cursor.close()
+    except Exception as e:
+        conn.rollback()
+        cursor.close()
+        print(f"Error al actualizar uso de keywords: {e}")
 
 
 def save_urls_to_db(urls_data):
@@ -111,12 +160,108 @@ with st.sidebar:
 
     st.markdown("---")
 
-    search_mode = st.radio(
-        "Modo de búsqueda:",
-        ["Combinado (demográfico + financiero)", "Solo problemáticas financieras"]
+    # Cargar keywords desde BD
+    conn = get_db_connection()
+    keywords_by_cat = get_active_keywords(conn)
+    conn.close()
+
+    if not keywords_by_cat:
+        st.warning("⚠️ No hay keywords activas. Ve a la página '🔑 Keywords' para agregar keywords.")
+        st.stop()
+
+    st.subheader("🔑 Seleccionar Keywords")
+
+    # Inicializar selected_keywords en session_state
+    if 'selected_keyword_ids' not in st.session_state:
+        # Por defecto, todas seleccionadas
+        all_ids = []
+        for cat_keywords in keywords_by_cat.values():
+            for kw in cat_keywords:
+                all_ids.append(kw['id'])
+        st.session_state.selected_keyword_ids = set(all_ids)
+
+    # Mostrar keywords por categoría con checkboxes
+    for category, keywords in keywords_by_cat.items():
+        with st.expander(f"📂 {category.capitalize()} ({len(keywords)} keywords)", expanded=True):
+
+            # Botones de selección rápida por categoría
+            col1, col2 = st.columns(2)
+
+            with col1:
+                if st.button(f"☑️ Todas", key=f"all_{category}", use_container_width=True):
+                    for kw in keywords:
+                        st.session_state.selected_keyword_ids.add(kw['id'])
+                    st.rerun()
+
+            with col2:
+                if st.button(f"☐ Ninguna", key=f"none_{category}", use_container_width=True):
+                    for kw in keywords:
+                        st.session_state.selected_keyword_ids.discard(kw['id'])
+                    st.rerun()
+
+            # Checkboxes para cada keyword
+            for kw in keywords:
+                is_selected = kw['id'] in st.session_state.selected_keyword_ids
+
+                if st.checkbox(
+                    kw['keyword'],
+                    value=is_selected,
+                    key=f"kw_{kw['id']}"
+                ):
+                    st.session_state.selected_keyword_ids.add(kw['id'])
+                else:
+                    st.session_state.selected_keyword_ids.discard(kw['id'])
+
+    # Mostrar total seleccionadas
+    total_selected = len(st.session_state.selected_keyword_ids)
+    st.info(f"✓ {total_selected} keywords seleccionadas")
+
+    st.markdown("---")
+
+    st.subheader("⚙️ Configuración de Búsqueda")
+
+    # Selector de motor de búsqueda
+    search_engine = st.radio(
+        "🔍 Motor de búsqueda:",
+        options=["Google", "Perplexity"],
+        index=0,  # Google por defecto
+        help="Google: Más confiable para El Comercio, 100 búsquedas gratis/día\nPerplexity: Mejor para otros periódicos, consume créditos"
     )
 
     max_results = st.slider("URLs máximas por consulta:", 5, 20, 10)
+
+    # Filtro de rango de fechas
+    st.markdown("**📅 Rango de Fechas (opcional)**")
+
+    enable_date_filter = st.checkbox("Filtrar por rango de fechas", value=False)
+
+    date_range_str = None
+
+    if enable_date_filter:
+        col1, col2 = st.columns(2)
+
+        with col1:
+            start_year = st.selectbox(
+                "Año inicio",
+                options=list(range(2020, 2026)),
+                index=2  # 2022 por defecto
+            )
+
+        with col2:
+            end_year = st.selectbox(
+                "Año fin",
+                options=list(range(2020, 2026)),
+                index=5  # 2025 por defecto
+            )
+
+        if start_year > end_year:
+            st.error("⚠️ El año de inicio debe ser menor o igual al año de fin")
+        else:
+            date_range_str = f"{start_year}-{end_year}"
+            st.success(f"✓ Buscará artículos publicados entre {start_year} y {end_year}")
+
+    # Guardar en session state
+    st.session_state['date_range'] = date_range_str if enable_date_filter else None
 
 # Área principal
 col1, col2 = st.columns([2, 1])
@@ -146,25 +291,80 @@ with col1:
     if st.session_state.searching:
         st.markdown("---")
 
-        searcher = PerplexitySearcher()
+        # Validar que haya keywords seleccionadas
+        if not st.session_state.selected_keyword_ids:
+            st.error("❌ Debes seleccionar al menos una keyword")
+            st.session_state.searching = False
+            st.stop()
+
+        # Inicializar el motor de búsqueda seleccionado
+        try:
+            if search_engine == "Google":
+                searcher = GoogleSearcher()
+                st.info("🔍 Usando Google Custom Search API")
+            else:
+                searcher = PerplexitySearcher()
+                st.info("🔍 Usando Perplexity API")
+        except ValueError as e:
+            st.error(f"❌ Error al inicializar motor de búsqueda: {e}")
+            if search_engine == "Google":
+                st.warning("""
+                **Para usar Google Search necesitas:**
+                1. Crear un proyecto en Google Cloud Console
+                2. Habilitar Custom Search API
+                3. Obtener API Key y Search Engine ID
+                4. Agregarlos al archivo .env:
+                   ```
+                   GOOGLE_API_KEY=tu_api_key
+                   GOOGLE_SEARCH_ENGINE_ID=tu_search_engine_id
+                   ```
+                """)
+            st.session_state.searching = False
+            st.stop()
+
         domain = NEWSPAPERS[selected_newspaper]['domain']
 
-        if search_mode == "Combinado (demográfico + financiero)":
-            queries = [f"{demo} {fin}" for demo in KEYWORDS_DEMOGRAPHIC[:3] for fin in KEYWORDS_FINANCIAL[:5]]
-        else:
-            queries = KEYWORDS_FINANCIAL[:8]
+        # Obtener keywords seleccionadas
+        conn = get_db_connection()
+        keywords_by_cat = get_active_keywords(conn)
+
+        selected_keywords = []
+        for cat_keywords in keywords_by_cat.values():
+            for kw in cat_keywords:
+                if kw['id'] in st.session_state.selected_keyword_ids:
+                    selected_keywords.append(kw['keyword'])
+
+        # Usar las keywords seleccionadas directamente como queries
+        queries = selected_keywords
+
+        # Actualizar contador de uso
+        update_keyword_usage(conn, list(st.session_state.selected_keyword_ids))
+        conn.close()
+
+        # Obtener rango de fechas si está configurado
+        date_range = st.session_state.get('date_range', None)
 
         progress_bar = st.progress(0)
         status_text = st.empty()
         results_container = st.container()
 
+        # Mostrar información de búsqueda
+        if date_range:
+            st.info(f"📅 Filtrando por artículos publicados entre {date_range}")
+
         for i, query in enumerate(queries):
             if not st.session_state.searching:
                 break
 
-            status_text.write(f"🔎 Buscando: **{query}** [{i+1}/{len(queries)}]")
+            status_text.write(f"🔎 Buscando con {search_engine}: **{query}** [{i+1}/{len(queries)}]")
 
-            result = searcher.search_news_urls(query=query, newspaper_domain=domain, max_results=max_results)
+            result = searcher.search_news_urls(
+                query=query,
+                newspaper_domain=domain,
+                max_results=max_results,
+                date_range=date_range,
+                validate_urls=False  # Desactivar validación para ser más rápido
+            )
 
             if result['success'] and result['urls']:
                 for url in result['urls']:

@@ -1,7 +1,11 @@
 {
   "permissions": {
     "allow": [
-      "Bash(dir:*)"
+      "Bash(dir:*)",
+      "Bash(python scripts/migrate_add_framing.py)",
+      "Bash(python3 scripts/migrate_add_framing.py)",
+      "Bash(python scripts/migrate_add_keywords.py)",
+      "Bash(python3 scripts/migrate_add_keywords.py)"
     ],
     "deny": [],
     "ask": []

@@ -63,6 +63,58 @@ CREATE TABLE IF NOT EXISTS article_topics (
     UNIQUE(article_id, topic_id)
 );
 
+-- Tabla para etiquetado manual de framing (FASE 4)
+CREATE TABLE IF NOT EXISTS training_framing (
+    id SERIAL PRIMARY KEY,
+    article_id INTEGER REFERENCES articles(id) ON DELETE CASCADE,
+    frame_label TEXT NOT NULL,
+    labeled_by TEXT DEFAULT 'manual',
+    labeled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    confidence TEXT DEFAULT 'high',
+    notes TEXT,
+    UNIQUE(article_id)
+);
+
+-- Tabla para keywords dinámicas
+CREATE TABLE IF NOT EXISTS keywords (
+    id SERIAL PRIMARY KEY,
+    keyword TEXT NOT NULL UNIQUE,
+    category TEXT DEFAULT 'general',
+    active BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    created_by TEXT DEFAULT 'system',
+    usage_count INTEGER DEFAULT 0,
+    last_used TIMESTAMP NULL
+);
+
+-- Insertar keywords por defecto
+INSERT INTO keywords (keyword, category, created_by) VALUES
+-- Problemáticas financieras
+('criptomoneda', 'financiero', 'system'),
+('bitcoin', 'financiero', 'system'),
+('préstamo informal', 'financiero', 'system'),
+('gota a gota', 'financiero', 'system'),
+('estafa piramidal', 'financiero', 'system'),
+('pirámide financiera', 'financiero', 'system'),
+('apuesta online', 'financiero', 'system'),
+('casino online', 'financiero', 'system'),
+('juego de azar', 'financiero', 'system'),
+('deuda', 'financiero', 'system'),
+('usura', 'financiero', 'system'),
+('fraude financiero', 'financiero', 'system'),
+('inversión fraudulenta', 'financiero', 'system'),
+('esquema ponzi', 'financiero', 'system'),
+-- Grupos demográficos
+('jóvenes', 'demográfico', 'system'),
+('adolescentes', 'demográfico', 'system'),
+('juventud', 'demográfico', 'system'),
+('estudiantes', 'demográfico', 'system'),
+('millennials', 'demográfico', 'system'),
+('generación z', 'demográfico', 'system'),
+('gen z', 'demográfico', 'system'),
+('universitarios', 'demográfico', 'system')
+ON CONFLICT (keyword) DO NOTHING;
+
 -- Índices para optimizar consultas
 CREATE INDEX IF NOT EXISTS idx_pending_urls_status ON pending_urls(status);
 CREATE INDEX IF NOT EXISTS idx_pending_urls_newspaper ON pending_urls(newspaper);
@@ -80,6 +132,13 @@ CREATE INDEX IF NOT EXISTS idx_articles_date_scraped ON articles(date_scraped);
 
 CREATE INDEX IF NOT EXISTS idx_article_topics_article ON article_topics(article_id);
 CREATE INDEX IF NOT EXISTS idx_article_topics_topic ON article_topics(topic_id);
+
+CREATE INDEX IF NOT EXISTS idx_training_framing_article ON training_framing(article_id);
+CREATE INDEX IF NOT EXISTS idx_training_framing_label ON training_framing(frame_label);
+
+CREATE INDEX IF NOT EXISTS idx_keywords_active ON keywords(active);
+CREATE INDEX IF NOT EXISTS idx_keywords_category ON keywords(category);
+CREATE INDEX IF NOT EXISTS idx_keywords_keyword ON keywords(keyword);
 
 -- ============================================
 -- VISTAS ÚTILES
@@ -134,9 +193,14 @@ COMMENT ON TABLE pending_urls IS 'URLs encontradas por Perplexity API pendientes
 COMMENT ON TABLE articles IS 'Artículos scrapeados con análisis de sentimiento, topics y framing';
 COMMENT ON TABLE topics IS 'Temas identificados mediante topic modeling (BERTopic/LDA)';
 COMMENT ON TABLE article_topics IS 'Relación muchos a muchos entre artículos y temas';
+COMMENT ON TABLE training_framing IS 'Artículos etiquetados manualmente para entrenamiento del clasificador de framing';
+COMMENT ON TABLE keywords IS 'Keywords dinámicas para búsqueda de noticias';
 
 COMMENT ON COLUMN articles.sentiment IS 'Sentimiento: positive, neutral, negative';
 COMMENT ON COLUMN articles.sentiment_score IS 'Score de sentimiento (0-1)';
 COMMENT ON COLUMN articles.topic_id IS 'ID del tema principal asignado';
-COMMENT ON COLUMN articles.frame IS 'Frame detectado: victimization, responsibility, systemic, education, etc.';
+COMMENT ON COLUMN articles.frame IS 'Frame detectado: victimization, responsibility, both, none';
 COMMENT ON COLUMN articles.frame_confidence IS 'Confianza del clasificador de frames (0-1)';
+COMMENT ON COLUMN training_framing.frame_label IS 'Etiqueta manual: victimization, responsibility, both, none';
+COMMENT ON COLUMN keywords.active IS 'Si la keyword está activa para búsquedas';
+COMMENT ON COLUMN keywords.usage_count IS 'Número de veces que se ha usado en búsquedas';
