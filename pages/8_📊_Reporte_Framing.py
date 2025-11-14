@@ -274,7 +274,7 @@ with col3:
         max_value=1.0,
         value=0.0,
         step=0.1,
-        format="%.0%"
+        format="%d%%"
     )
 
 # Aplicar filtros
