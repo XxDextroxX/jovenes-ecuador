@@ -111,7 +111,9 @@ class GoogleSearcher:
                             all_items.append({
                                 'url': url,
                                 'title': item.get('title', ''),
-                                'snippet': item.get('snippet', '')
+                                'snippet': item.get('snippet', ''),
+                                'description': item.get('snippet', ''),  # Alias para compatibilidad
+                                'pagemap': item.get('pagemap', {})
                             })
 
                 # Si no hay más resultados, salir

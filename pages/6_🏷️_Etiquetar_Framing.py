@@ -5,8 +5,17 @@ Permite etiquetar artículos manualmente para crear dataset de entrenamiento
 import streamlit as st
 import psycopg2
 import os
+import sys
+from pathlib import Path
 from dotenv import load_dotenv
 from datetime import datetime
+import time
+
+# Agregar directorio raíz al path
+ROOT_DIR = Path(__file__).parent.parent
+sys.path.insert(0, str(ROOT_DIR))
+
+from modules.perplexity_extractor import PerplexityExtractor
 
 load_dotenv()
 
@@ -79,10 +88,11 @@ def get_labeled_articles(conn, frame_label=None):
     return results
 
 def save_label(conn, article_id, frame_label, confidence='high', notes=''):
-    """Guarda etiqueta de framing"""
+    """Guarda etiqueta de framing en training_framing Y en articles.frame"""
     cursor = conn.cursor()
 
     try:
+        # 1. Guardar en training_framing (para dataset de entrenamiento)
         cursor.execute("""
             INSERT INTO training_framing (article_id, frame_label, confidence, notes)
             VALUES (%s, %s, %s, %s)
@@ -94,6 +104,19 @@ def save_label(conn, article_id, frame_label, confidence='high', notes=''):
                 labeled_at = CURRENT_TIMESTAMP
         """, (article_id, frame_label, confidence, notes))
 
+        # 2. Actualizar también articles.frame para que sea visible en la tabla
+        # Mapear confidence text a float
+        confidence_map = {'high': 0.9, 'medium': 0.7, 'low': 0.5}
+        confidence_value = confidence_map.get(confidence, 0.7)
+
+        cursor.execute("""
+            UPDATE articles
+            SET frame = %s,
+                frame_confidence = %s,
+                frame_analyzed = TRUE
+            WHERE id = %s
+        """, (frame_label, confidence_value, article_id))
+
         conn.commit()
         cursor.close()
         return True
@@ -104,11 +127,22 @@ def save_label(conn, article_id, frame_label, confidence='high', notes=''):
         return False
 
 def delete_label(conn, article_id):
-    """Elimina etiqueta de un artículo"""
+    """Elimina etiqueta de un artículo de training_framing Y de articles.frame"""
     cursor = conn.cursor()
 
     try:
+        # 1. Eliminar de training_framing
         cursor.execute("DELETE FROM training_framing WHERE article_id = %s", (article_id,))
+
+        # 2. Limpiar también de articles.frame
+        cursor.execute("""
+            UPDATE articles
+            SET frame = NULL,
+                frame_confidence = NULL,
+                frame_analyzed = FALSE
+            WHERE id = %s
+        """, (article_id,))
+
         conn.commit()
         cursor.close()
         return True
@@ -155,14 +189,29 @@ def get_labeling_stats(conn):
 st.title("🏷️ Etiquetado Manual de Framing")
 
 st.markdown("""
-Esta página permite etiquetar artículos manualmente para crear un dataset de entrenamiento
+Esta página permite etiquetar artículos (manual o automáticamente) para crear un dataset de entrenamiento
 para el clasificador de framing.
 
-### Tipos de Framing:
-- **Victimización**: Enfatiza el sufrimiento, la injusticia, aspectos emocionales
-- **Responsabilidad**: Enfatiza causas, responsables, soluciones, accountability
-- **Ambos**: El artículo contiene ambos marcos significativamente
-- **Ninguno**: No se identifica claramente ninguno de los marcos anteriores
+### 📋 Tipos de Framing (4 categorías):
+
+1. **🔴 Victimización** (`victimization`)
+   - Presenta a los jóvenes como **víctimas** de circunstancias externas
+   - Sin agencia, pasivos, afectados por el sistema/sociedad
+   - Ejemplo: "Jóvenes caen en las garras del chulco por falta de empleo"
+
+2. **🔵 Responsabilidad** (`responsibility`)
+   - Presenta a los jóvenes como **responsables/culpables** de su situación
+   - Con agencia, activos, tomadores de decisiones
+   - Ejemplo: "Jóvenes se endeudan por consumo irresponsable"
+
+3. **🟣 Mixto** (`both`)
+   - Combina **ambos enfoques** en el mismo artículo
+   - Ejemplo: "Crisis empuja a jóvenes al chulco, pero algunos lo normalizan"
+
+4. **⚪ Ninguno** (`none`)
+   - No presenta ningún encuadre claro
+   - Puramente informativo, sin marco narrativo
+   - Ejemplo: "Estadísticas de desempleo en Ecuador 2024"
 """)
 
 # Conectar a base de datos
@@ -213,7 +262,11 @@ if stats['by_label']:
 st.divider()
 
 # Pestañas
-tab1, tab2 = st.tabs(["📝 Etiquetar Artículos", "📋 Revisar Etiquetados"])
+tab1, tab2, tab3 = st.tabs([
+    "📝 Etiquetar Manual",
+    "🤖 Etiquetar Automático (Perplexity)",
+    "📋 Revisar Etiquetados"
+])
 
 # =====================
 # TAB 1: ETIQUETAR
@@ -359,10 +412,197 @@ with tab1:
                     st.rerun()
 
 # =====================
-# TAB 2: REVISAR
+# TAB 2: ETIQUETAR AUTOMÁTICO
 # =====================
 
 with tab2:
+    st.subheader("🤖 Etiquetado Automático con Perplexity")
+
+    st.markdown("""
+    Esta función usa **Perplexity AI** para analizar automáticamente el framing de artículos.
+
+    **Ventajas:**
+    - ✅ Rápido: Etiqueta decenas de artículos en minutos
+    - ✅ Consistente: Usa los mismos criterios para todos
+    - ✅ Económico: ~$0.001 por artículo
+
+    **Nota:** Las etiquetas automáticas se guardan con confianza "medium" para que puedas revisarlas después.
+    """)
+
+    # Verificar si hay API key
+    perplexity_api_key = os.getenv('PERPLEXITY_API_KEY')
+    if not perplexity_api_key:
+        st.error("""
+        ❌ No se encontró PERPLEXITY_API_KEY en el archivo .env
+
+        Agrega tu API key de Perplexity:
+        ```
+        PERPLEXITY_API_KEY=tu_api_key_aqui
+        ```
+        """)
+        st.stop()
+
+    # Filtros
+    col1, col2 = st.columns(2)
+
+    with col1:
+        # Obtener lista de periódicos
+        cursor = conn.cursor()
+        cursor.execute("SELECT DISTINCT newspaper FROM articles ORDER BY newspaper")
+        newspapers_result = cursor.fetchall()
+        cursor.close()
+
+        newspapers = ['Todos'] + [row[0] for row in newspapers_result] if newspapers_result else ['Todos']
+        selected_newspaper_auto = st.selectbox(
+            "Filtrar por periódico",
+            newspapers,
+            key="newspaper_auto"
+        )
+
+    with col2:
+        max_articles = st.number_input(
+            "Máximo de artículos a etiquetar",
+            min_value=1,
+            max_value=100,
+            value=10,
+            help="Para evitar gastos excesivos, limita la cantidad"
+        )
+
+    # Cargar artículos sin etiquetar
+    newspaper_filter_auto = None if selected_newspaper_auto == 'Todos' else selected_newspaper_auto
+    unlabeled_auto = get_unlabeled_articles(conn, newspaper_filter_auto, max_articles)
+
+    if not unlabeled_auto:
+        st.info("✅ ¡Todos los artículos han sido etiquetados!")
+    else:
+        st.success(f"📰 Encontrados {len(unlabeled_auto)} artículos sin etiquetar")
+
+        # Mostrar preview de artículos a etiquetar
+        with st.expander("👁️ Ver artículos que se etiquetarán"):
+            for idx, article in enumerate(unlabeled_auto[:10], 1):  # Mostrar solo primeros 10
+                article_id, newspaper, title, content, date_pub, word_count = article
+                st.write(f"**{idx}.** [{newspaper}] {title[:100]}...")
+
+            if len(unlabeled_auto) > 10:
+                st.write(f"... y {len(unlabeled_auto) - 10} más")
+
+        st.divider()
+
+        # Botón para etiquetar
+        col1, col2 = st.columns([1, 3])
+
+        with col1:
+            start_labeling = st.button(
+                "🚀 Etiquetar con Perplexity",
+                type="primary",
+                use_container_width=True
+            )
+
+        with col2:
+            st.info(f"**Costo estimado:** ~${len(unlabeled_auto) * 0.001:.2f} USD")
+
+        if start_labeling:
+            # Inicializar Perplexity
+            try:
+                extractor = PerplexityExtractor()
+            except Exception as e:
+                st.error(f"❌ Error al inicializar Perplexity: {e}")
+                st.stop()
+
+            # Progress bar
+            progress_bar = st.progress(0)
+            status_text = st.empty()
+            results_container = st.container()
+
+            # Contadores
+            labeled_count = 0
+            error_count = 0
+            results = []
+
+            # Etiquetar cada artículo
+            for idx, article in enumerate(unlabeled_auto, 1):
+                article_id, newspaper, title, content, date_pub, word_count = article
+
+                # Actualizar progreso
+                progress = idx / len(unlabeled_auto)
+                progress_bar.progress(progress)
+                status_text.write(f"🔄 Etiquetando {idx}/{len(unlabeled_auto)}: {title[:50]}...")
+
+                # Analizar framing con Perplexity
+                result = extractor.analyze_framing_only(title, content)
+
+                if result['success']:
+                    # Guardar etiqueta
+                    frame_type = result['framing']['tipo']
+                    justification = result['framing']['justificacion']
+
+                    if save_label(conn, article_id, frame_type, confidence='medium', notes=f"Auto-etiquetado por Perplexity: {justification}"):
+                        labeled_count += 1
+                        results.append({
+                            'status': 'success',
+                            'title': title,
+                            'frame': frame_type,
+                            'justification': justification
+                        })
+                    else:
+                        error_count += 1
+                        results.append({
+                            'status': 'error',
+                            'title': title,
+                            'error': 'Error al guardar en BD'
+                        })
+                else:
+                    error_count += 1
+                    results.append({
+                        'status': 'error',
+                        'title': title,
+                        'error': result.get('error', 'Error desconocido')
+                    })
+
+                # Delay para no exceder rate limit (Perplexity: ~60 RPM)
+                time.sleep(1.2)
+
+            # Completar progreso
+            progress_bar.progress(1.0)
+            status_text.write("✅ Etiquetado completado")
+
+            # Mostrar resumen
+            st.divider()
+            st.subheader("📊 Resultados del Etiquetado Automático")
+
+            col1, col2, col3 = st.columns(3)
+            with col1:
+                st.metric("✅ Etiquetados", labeled_count)
+            with col2:
+                st.metric("❌ Errores", error_count)
+            with col3:
+                tasa_exito = (labeled_count / len(unlabeled_auto) * 100) if unlabeled_auto else 0
+                st.metric("Tasa de éxito", f"{tasa_exito:.1f}%")
+
+            # Mostrar detalles
+            with st.expander("📋 Ver detalles de cada artículo"):
+                for idx, result in enumerate(results, 1):
+                    if result['status'] == 'success':
+                        st.success(f"""
+                        **{idx}.** {result['title'][:80]}...
+                        - **Framing:** {result['frame']}
+                        - **Justificación:** {result['justification']}
+                        """)
+                    else:
+                        st.error(f"""
+                        **{idx}.** {result['title'][:80]}...
+                        - **Error:** {result['error']}
+                        """)
+
+            # Botón para recargar
+            if st.button("🔄 Recargar página para ver estadísticas actualizadas"):
+                st.rerun()
+
+# =====================
+# TAB 3: REVISAR
+# =====================
+
+with tab3:
     st.subheader("Revisar Artículos Etiquetados")
 
     # Filtro por etiqueta

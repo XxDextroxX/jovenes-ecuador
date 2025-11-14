@@ -65,8 +65,11 @@ def save_topic_results(article_id, topic_id, probability):
         """, (int(topic_id), float(probability), article_id))
         conn.commit()
         return True
-    except:
+    except Exception as e:
         conn.rollback()
+        st.error(f"❌ Error al guardar artículo {article_id}: {e}")
+        import traceback
+        traceback.print_exc()
         return False
     finally:
         cursor.close()
@@ -121,6 +124,13 @@ with st.sidebar:
 
     st.markdown("---")
 
+    # Botón para limpiar caché manualmente
+    if st.button("🔄 Recargar Datos", use_container_width=True, help="Limpia el caché y recarga datos frescos de la base de datos"):
+        st.cache_data.clear()
+        st.rerun()
+
+    st.markdown("---")
+
     if pending_count >= 15:
         st.subheader("🔄 Analizar Temas")
 
@@ -142,7 +152,13 @@ with st.sidebar:
 if 'analyzing_topics' in st.session_state and st.session_state.analyzing_topics:
     st.header("🔄 Analizando Temas...")
 
+    # IMPORTANTE: Limpiar caché para cargar datos frescos de la BD
+    st.cache_data.clear()
+    df = load_articles()
+
     pending_articles = df[~df['topics_analyzed']].copy()
+
+    st.info(f"📊 Procesando {len(pending_articles)} artículos pendientes...")
 
     with st.spinner("Entrenando modelo BERTopic (esto puede tardar varios minutos)..."):
         try:
@@ -156,11 +172,80 @@ if 'analyzing_topics' in st.session_state and st.session_state.analyzing_topics:
 
             st.success(f"✅ Modelo entrenado! Temas encontrados: {len(set(topics))}")
 
-            # Guardar resultados
+            # Guardar resultados (optimizado con una sola conexión)
+            st.info("💾 Guardando resultados en la base de datos...")
             progress_bar = st.progress(0)
-            for i, (idx, row) in enumerate(pending_articles.iterrows()):
-                save_topic_results(row['id'], topics[i], probs[i])
-                progress_bar.progress((i + 1) / len(pending_articles))
+            status_text = st.empty()
+
+            conn = get_db_connection()
+            cursor = conn.cursor()
+
+            saved_count = 0
+            error_count = 0
+
+            try:
+                for i, (idx, row) in enumerate(pending_articles.iterrows()):
+                    # Usar SAVEPOINT para que un error no aborte toda la transacción
+                    cursor.execute("SAVEPOINT save_article")
+
+                    try:
+                        # Extraer valores directamente (pueden ser numpy arrays o escalares)
+                        import numpy as np
+
+                        topic_val = topics[i]
+                        prob_val = probs[i]
+
+                        # Convertir numpy arrays/escalares a tipos Python nativos
+                        if isinstance(topic_val, np.ndarray):
+                            topic_val = int(topic_val[0])
+                        else:
+                            topic_val = int(topic_val)
+
+                        if isinstance(prob_val, np.ndarray):
+                            prob_val = float(prob_val[0])
+                        else:
+                            prob_val = float(prob_val)
+
+                        # Limitar valores extremos de probability
+                        # PostgreSQL REAL tiene rango aproximado: 1E-37 a 1E+37
+                        if prob_val < 1e-30:
+                            prob_val = 0.0  # Valor extremadamente pequeño → 0
+                        elif prob_val > 1.0:
+                            prob_val = 1.0  # Por si acaso
+
+                        cursor.execute("""
+                            UPDATE articles
+                            SET topic_id = %s, topic_probability = %s, topics_analyzed = TRUE
+                            WHERE id = %s
+                        """, (topic_val, prob_val, row['id']))
+
+                        cursor.execute("RELEASE SAVEPOINT save_article")
+                        saved_count += 1
+
+                    except Exception as e:
+                        cursor.execute("ROLLBACK TO SAVEPOINT save_article")
+                        error_count += 1
+                        st.warning(f"⚠️ Error al guardar artículo {row['id']}: {str(e)[:100]}")
+
+                    # Actualizar progreso
+                    progress = (i + 1) / len(pending_articles)
+                    progress_bar.progress(progress)
+                    status_text.text(f"Guardando {i + 1}/{len(pending_articles)}...")
+
+                # Commit todos los cambios de una vez
+                conn.commit()
+                st.success(f"✅ Guardados {saved_count} artículos exitosamente!")
+
+                if error_count > 0:
+                    st.warning(f"⚠️ {error_count} artículos tuvieron errores al guardar")
+
+            except Exception as e:
+                conn.rollback()
+                st.error(f"❌ Error crítico al guardar: {e}")
+            finally:
+                cursor.close()
+                conn.close()
+                status_text.empty()
 
             # Guardar info de topics
             topics_keywords = analyzer.get_all_topics_keywords(10)
@@ -253,4 +338,59 @@ st.plotly_chart(fig, use_container_width=True)
 
 # Tabla
 st.header("📄 Artículos con Temas Asignados")
-st.dataframe(df_analyzed[['newspaper', 'title', 'topic_id', 'topic_probability']].head(50), use_container_width=True, hide_index=True)
+
+# Crear diccionario de keywords por tema
+topic_keywords_dict = {}
+for topic_num, keywords in topics_data:
+    if keywords and len(keywords) > 0:
+        # Tomar las 3 primeras keywords para la interpretación
+        topic_keywords_dict[topic_num] = ', '.join(keywords[:3])
+    else:
+        topic_keywords_dict[topic_num] = "Sin keywords"
+
+# Función para generar interpretación
+def get_interpretation(row):
+    topic_id = row['topic_id']
+    prob = row['topic_probability']
+
+    # Nombre del tema
+    if topic_id == -1:
+        topic_name = "Outlier (no clasificado)"
+    else:
+        keywords = topic_keywords_dict.get(topic_id, "")
+        topic_name = f"Tema {topic_id}: {keywords}"
+
+    # Nivel de confianza
+    if prob == 0 or prob < 0.1:
+        confidence = "muy baja"
+        emoji = "⚪"
+    elif prob < 0.3:
+        confidence = "baja"
+        emoji = "🔵"
+    elif prob < 0.5:
+        confidence = "moderada"
+        emoji = "🟡"
+    elif prob < 0.8:
+        confidence = "alta"
+        emoji = "🟠"
+    else:
+        confidence = "muy alta"
+        emoji = "🟢"
+
+    return f"{emoji} {topic_name} (confianza {confidence}: {prob:.1%})"
+
+# Agregar columna de interpretación
+df_display = df_analyzed[['newspaper', 'title', 'topic_id', 'topic_probability']].head(50).copy()
+df_display['interpretacion'] = df_display.apply(get_interpretation, axis=1)
+
+# Mostrar tabla con interpretación
+st.dataframe(
+    df_display[['newspaper', 'title', 'interpretacion']],
+    use_container_width=True,
+    hide_index=True,
+    column_config={
+        "newspaper": "Periódico",
+        "title": "Título",
+        "interpretacion": "Interpretación del Tema"
+    }
+)

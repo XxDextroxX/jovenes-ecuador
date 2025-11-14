@@ -5,7 +5,14 @@
       "Bash(python scripts/migrate_add_framing.py)",
       "Bash(python3 scripts/migrate_add_framing.py)",
       "Bash(python scripts/migrate_add_keywords.py)",
-      "Bash(python3 scripts/migrate_add_keywords.py)"
+      "Bash(python3 scripts/migrate_add_keywords.py)",
+      "Bash(pip install:*)",
+      "Bash(docker-compose exec:*)",
+      "Bash(docker-compose restart:*)",
+      "Bash(python -c:*)",
+      "Bash(python scripts/migrate_add_topics.py:*)",
+      "Bash(python3:*)",
+      "Bash(docker-compose ps:*)"
     ],
     "deny": [],
     "ask": []

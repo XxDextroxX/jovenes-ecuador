@@ -33,8 +33,6 @@ if 'searching' not in st.session_state:
     st.session_state.searching = False
 if 'db_initialized' not in st.session_state:
     st.session_state.db_initialized = False
-if 'select_all_trigger' not in st.session_state:
-    st.session_state.select_all_trigger = False
 
 
 def get_db_connection():
@@ -98,11 +96,13 @@ def update_keyword_usage(conn, keyword_ids):
 
 def save_urls_to_db(urls_data):
     if not urls_data:
-        return 0
+        return {'saved': 0, 'duplicated': 0, 'errors': 0}
 
     conn = get_db_connection()
     cursor = conn.cursor()
     saved_count = 0
+    duplicated_count = 0
+    error_count = 0
 
     for url_info in urls_data:
         try:
@@ -115,19 +115,24 @@ def save_urls_to_db(urls_data):
                 url_info['newspaper'],
                 datetime.now()
             ))
+            # COMMIT DESPUÉS DE CADA INSERCIÓN EXITOSA
+            conn.commit()
             saved_count += 1
         except psycopg2.IntegrityError:
+            # URL duplicada - rollback solo afecta esta URL
             conn.rollback()
+            duplicated_count += 1
             continue
-        except Exception:
+        except Exception as e:
+            # Otro error - rollback solo afecta esta URL
             conn.rollback()
+            error_count += 1
             continue
 
-    conn.commit()
     cursor.close()
     conn.close()
 
-    return saved_count
+    return {'saved': saved_count, 'duplicated': duplicated_count, 'errors': error_count}
 
 
 st.title("🔍 Búsqueda de URLs")
@@ -229,6 +234,8 @@ with st.sidebar:
     )
 
     max_results = st.slider("URLs máximas por consulta:", 5, 20, 10)
+
+    st.info("ℹ️ Todas las URLs encontradas se guardarán automáticamente. El filtrado por relevancia se hace en la página de Extracción.")
 
     # Filtro de rango de fechas
     st.markdown("**📅 Rango de Fechas (opcional)**")
@@ -352,6 +359,7 @@ with col1:
         if date_range:
             st.info(f"📅 Filtrando por artículos publicados entre {date_range}")
 
+        # Buscar y recolectar TODAS las URLs sin filtrar
         for i, query in enumerate(queries):
             if not st.session_state.searching:
                 break
@@ -363,85 +371,40 @@ with col1:
                 newspaper_domain=domain,
                 max_results=max_results,
                 date_range=date_range,
-                validate_urls=False  # Desactivar validación para ser más rápido
+                validate_urls=False
             )
 
-            if result['success'] and result['urls']:
-                for url in result['urls']:
+            if result['success'] and result.get('items'):
+                # Guardar TODAS las URLs con metadatos
+                for item in result['items']:
                     st.session_state.urls_found.append({
-                        'url': url,
+                        **item,
                         'query': query,
                         'newspaper': selected_newspaper,
                         'timestamp': datetime.now()
                     })
 
                 with results_container:
-                    st.success(f"✓ Encontradas {len(result['urls'])} URLs para: {query}")
+                    st.success(f"✓ Encontradas {len(result['items'])} URLs para: {query}")
 
             progress_bar.progress((i + 1) / len(queries))
-            time.sleep(1)
+            time.sleep(0.5)
 
         st.session_state.searching = False
-        status_text.success(f"✅ Búsqueda completada! Total: {len(st.session_state.urls_found)} URLs")
 
-    if st.session_state.urls_found:
-        st.markdown("---")
-        st.subheader(f"📊 Resultados ({len(st.session_state.urls_found)} URLs)")
+        # === GUARDAR AUTOMÁTICAMENTE TODAS LAS URLs ===
+        if st.session_state.urls_found:
+            result = save_urls_to_db(st.session_state.urls_found)
 
-        df = pd.DataFrame(st.session_state.urls_found)
+            # Mensaje simple
+            if result['duplicated'] > 0:
+                status_text.success(f"✅ Se guardaron {result['saved']} URLs ({result['duplicated']} ya existían)")
+            else:
+                status_text.success(f"✅ Se guardaron {result['saved']} URLs")
 
-        col_select_all, col_deselect_all = st.columns(2)
-
-        with col_select_all:
-            if st.button("☑️ Seleccionar todas", use_container_width=True):
-                st.session_state.selected_urls = set(range(len(st.session_state.urls_found)))
-                st.session_state.select_all_trigger = True
-                st.rerun()
-
-        with col_deselect_all:
-            if st.button("☐ Deseleccionar todas", use_container_width=True):
-                st.session_state.selected_urls = set()
-                st.session_state.select_all_trigger = False
-                st.rerun()
-
-        st.markdown("---")
-        st.markdown("**Selecciona las URLs que deseas guardar:**")
-
-        for idx, row in df.iterrows():
-            col_check, col_url = st.columns([1, 9])
-
-            with col_check:
-                checked = st.checkbox(
-                    "✓",
-                    key=f"check_{idx}",
-                    value=idx in st.session_state.selected_urls,
-                    label_visibility="collapsed"
-                )
-                if checked and idx not in st.session_state.selected_urls:
-                    st.session_state.selected_urls.add(idx)
-                elif not checked and idx in st.session_state.selected_urls:
-                    st.session_state.selected_urls.remove(idx)
-
-            with col_url:
-                st.markdown(f"**{row['query']}**")
-                st.caption(f"🔗 {row['url']}")
-
-        st.markdown("---")
-        col_save, col_stats = st.columns(2)
-
-        with col_save:
-            if st.button(f"💾 Guardar {len(st.session_state.selected_urls)} URLs seleccionadas", use_container_width=True):
-                if st.session_state.selected_urls:
-                    urls_to_save = [st.session_state.urls_found[i] for i in st.session_state.selected_urls]
-                    saved = save_urls_to_db(urls_to_save)
-                    st.success(f"✅ {saved} URLs guardadas en la base de datos")
-                    st.session_state.selected_urls = set()
-                else:
-                    st.warning("⚠️ No hay URLs seleccionadas")
-
-        with col_stats:
-            st.metric("URLs encontradas", len(st.session_state.urls_found))
-            st.metric("URLs seleccionadas", len(st.session_state.selected_urls))
+            # Limpiar session state
+            st.session_state.urls_found = []
+            st.session_state.selected_urls = set()
 
 with col2:
     st.header("📈 Estadísticas")
