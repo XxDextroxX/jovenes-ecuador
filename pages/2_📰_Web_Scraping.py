@@ -168,15 +168,28 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
             frame_confidence = 0.7
             frame_analyzed = True
 
+        # Verificar si hay exploitation (etiquetado automático)
+        has_exploitation = 'exploitation' in article_result and article_result['exploitation']
+        exploitation_type = None
+        exploitation_confidence = None
+        exploitation_analyzed = False
+
+        if has_exploitation:
+            exploitation_type = article_result['exploitation'].get('tipo', '')
+            # Usar confianza 'medium' para auto-etiquetado
+            exploitation_confidence = 0.7
+            exploitation_analyzed = True
+
         # Insertar artículo
         cursor.execute("""
             INSERT INTO articles (
                 url_id, url, newspaper, title, author, date_published,
                 content, word_count, search_query, content_hash,
                 sentiment_analyzed, topics_analyzed, frame_analyzed,
-                frame, frame_confidence
+                frame, frame_confidence,
+                exploitation_type, exploitation_confidence, exploitation_analyzed
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, FALSE, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, FALSE, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (url) DO UPDATE
             SET title = EXCLUDED.title,
                 author = EXCLUDED.author,
@@ -186,7 +199,10 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
                 content_hash = EXCLUDED.content_hash,
                 frame_analyzed = EXCLUDED.frame_analyzed,
                 frame = EXCLUDED.frame,
-                frame_confidence = EXCLUDED.frame_confidence
+                frame_confidence = EXCLUDED.frame_confidence,
+                exploitation_type = EXCLUDED.exploitation_type,
+                exploitation_confidence = EXCLUDED.exploitation_confidence,
+                exploitation_analyzed = EXCLUDED.exploitation_analyzed
             RETURNING id
         """, (
             url_id,
@@ -201,7 +217,10 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
             duplicate_info['content_hash'],
             frame_analyzed,
             frame,
-            frame_confidence
+            frame_confidence,
+            exploitation_type,
+            exploitation_confidence,
+            exploitation_analyzed
         ))
 
         article_id = cursor.fetchone()[0]

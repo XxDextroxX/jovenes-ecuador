@@ -53,7 +53,12 @@ def load_articles():
             date_scraped,
             content,
             word_count,
-            search_query
+            search_query,
+            sentiment_analyzed,
+            frame_analyzed,
+            frame,
+            exploitation_analyzed,
+            exploitation_type
         FROM articles
         ORDER BY date_scraped DESC
     """
@@ -207,6 +212,70 @@ with col3:
 with col4:
     num_newspapers = df_filtered['newspaper'].nunique()
     st.metric("Periódicos", num_newspapers)
+
+st.markdown("---")
+
+# Métricas de Análisis Avanzado
+st.header("🔬 Estado del Análisis Avanzado")
+
+col1, col2, col3 = st.columns(3)
+
+with col1:
+    sentiment_count = len(df_filtered[df_filtered['sentiment_analyzed'] == True])
+    sentiment_pct = round(sentiment_count / len(df_filtered) * 100, 1) if len(df_filtered) > 0 else 0
+    st.metric("Sentimiento Analizado", f"{sentiment_count}/{len(df_filtered)}", f"{sentiment_pct}%")
+
+with col2:
+    frame_count = len(df_filtered[df_filtered['frame_analyzed'] == True])
+    frame_pct = round(frame_count / len(df_filtered) * 100, 1) if len(df_filtered) > 0 else 0
+    st.metric("Framing Analizado", f"{frame_count}/{len(df_filtered)}", f"{frame_pct}%")
+
+with col3:
+    exploitation_count = len(df_filtered[df_filtered['exploitation_analyzed'] == True])
+    exploitation_pct = round(exploitation_count / len(df_filtered) * 100, 1) if len(df_filtered) > 0 else 0
+    st.metric("Explotación Analizada", f"{exploitation_count}/{len(df_filtered)}", f"{exploitation_pct}%")
+
+# Si hay artículos con exploitation analizado, mostrar distribución
+if exploitation_count > 0:
+    st.markdown("---")
+    st.subheader("🏦 Distribución de Tipos de Explotación Digital")
+
+    df_exploitation = df_filtered[df_filtered['exploitation_analyzed'] == True].copy()
+    exploitation_counts = df_exploitation['exploitation_type'].value_counts()
+
+    exploitation_labels = {
+        'online_loan': '🏦 Préstamos Online',
+        'gambling': '🎰 Apuestas Online',
+        'investment_fraud': '💰 Fraude de Inversión',
+        'in_game_purchase': '🎮 Compras en Juegos',
+        'multiple': '🔀 Múltiple',
+        'none': '⚪ Ninguno'
+    }
+
+    col1, col2 = st.columns([3, 2])
+
+    with col1:
+        # Gráfico de barras
+        fig = px.bar(
+            x=[exploitation_labels.get(t, t) for t in exploitation_counts.index],
+            y=exploitation_counts.values,
+            title='Artículos por Tipo de Explotación',
+            labels={'x': 'Tipo', 'y': 'Cantidad'},
+            color=exploitation_counts.values,
+            color_continuous_scale='reds'
+        )
+        fig.update_layout(showlegend=False)
+        st.plotly_chart(fig, use_container_width=True)
+
+    with col2:
+        # Tabla de distribución
+        exploitation_df = pd.DataFrame({
+            'Tipo': [exploitation_labels.get(t, t) for t in exploitation_counts.index],
+            'Cantidad': exploitation_counts.values,
+            'Porcentaje': [f"{round(count / len(df_exploitation) * 100, 1)}%"
+                          for count in exploitation_counts.values]
+        })
+        st.dataframe(exploitation_df, use_container_width=True, hide_index=True)
 
 st.markdown("---")
 

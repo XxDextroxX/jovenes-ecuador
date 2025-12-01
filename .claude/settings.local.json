@@ -12,7 +12,10 @@
       "Bash(python -c:*)",
       "Bash(python scripts/migrate_add_topics.py:*)",
       "Bash(python3:*)",
-      "Bash(docker-compose ps:*)"
+      "Bash(docker-compose ps:*)",
+      "Bash(cat:*)",
+      "Bash(docker-compose up:*)",
+      "Bash(touch:*)"
     ],
     "deny": [],
     "ask": []

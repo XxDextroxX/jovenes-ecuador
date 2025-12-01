@@ -58,7 +58,7 @@ Extrae información estructurada de artículos de noticias en español.
 Devuelve SOLO el JSON solicitado, sin texto adicional."""
 
         if auto_label:
-            # Prompt con etiquetado automático
+            # Prompt con etiquetado automático (framing + exploitation)
             user_prompt = f"""Lee este artículo y extrae la siguiente información:
 
 URL: {url}
@@ -75,6 +75,13 @@ Extrae:
    - **RESPONSABILIDAD**: Los presenta como responsables de su situación, culpables
    - **MIXTO**: Combina ambos enfoques
    - **NINGUNO**: No aplica ningún encuadre claro
+8. **Tipo de Explotación Digital**: Identifica si el artículo trata sobre explotación económica digital de jóvenes:
+   - **online_loan**: Préstamos online, paylater, crédito digital, buy now pay later, deuda de consumo digital
+   - **gambling**: Apuestas online, casinos digitales, juegos de azar por internet
+   - **investment_fraud**: Fraude de inversión, esquemas Ponzi, estafas con criptomonedas, inversiones fraudulentas
+   - **in_game_purchase**: Compras dentro de juegos, microtransacciones, loot boxes, adicción a juegos con compras
+   - **multiple**: El artículo trata de varios tipos de explotación
+   - **none**: No trata sobre explotación digital económica de jóvenes
 
 Responde SOLO en formato JSON (sin markdown, sin comentarios):
 {{
@@ -87,6 +94,11 @@ Responde SOLO en formato JSON (sin markdown, sin comentarios):
   "framing": {{
     "tipo": "victimizacion|responsabilidad|mixto|ninguno",
     "justificacion": "Breve explicación de 1-2 líneas"
+  }},
+  "exploitation": {{
+    "tipo": "online_loan|gambling|investment_fraud|in_game_purchase|multiple|none",
+    "justificacion": "Breve explicación de por qué se clasifica así",
+    "keywords_encontrados": ["palabras clave relevantes del texto"]
   }}
 }}"""
         else:
@@ -174,6 +186,10 @@ Responde SOLO en formato JSON (sin markdown, sin comentarios):
             # Agregar framing si existe (etiquetado automático)
             if 'framing' in parsed:
                 result['framing'] = parsed['framing']
+
+            # Agregar exploitation si existe (etiquetado automático)
+            if 'exploitation' in parsed:
+                result['exploitation'] = parsed['exploitation']
 
             return result
 
@@ -296,6 +312,118 @@ Responde SOLO en formato JSON (sin markdown, sin comentarios):
                 'framing': {
                     'tipo': tipo_bd,
                     'justificacion': parsed.get('justificacion', '')
+                }
+            }
+
+        except requests.exceptions.Timeout:
+            return {
+                'success': False,
+                'error': f'Timeout después de {timeout}s'
+            }
+        except requests.exceptions.RequestException as e:
+            return {
+                'success': False,
+                'error': f'Error de API: {str(e)[:100]}'
+            }
+        except json.JSONDecodeError as e:
+            return {
+                'success': False,
+                'error': f'Error al parsear JSON: {str(e)[:100]}'
+            }
+        except Exception as e:
+            return {
+                'success': False,
+                'error': f'Error inesperado: {str(e)[:100]}'
+            }
+
+    def analyze_exploitation_only(self, title: str, content: str, timeout: int = 20) -> Dict:
+        """
+        Analiza SOLO el tipo de explotación de un artículo ya extraído (no extrae contenido)
+
+        Args:
+            title: Título del artículo
+            content: Contenido completo del artículo
+            timeout: Timeout en segundos
+
+        Returns:
+            Dict con:
+                - success: bool
+                - exploitation: Dict con tipo, justificacion y keywords
+                - error: str (si hay error)
+        """
+        system_prompt = """Eres un experto en análisis de explotación económica digital de jóvenes.
+Identifica si el artículo trata sobre algún tipo de explotación digital.
+Devuelve SOLO el JSON solicitado, sin texto adicional."""
+
+        user_prompt = f"""Analiza el siguiente artículo y determina el TIPO DE EXPLOTACIÓN DIGITAL:
+
+**Título:** {title}
+
+**Contenido:** {content[:2000]}
+
+**Tipo de Explotación Digital**: Identifica si trata sobre explotación económica digital de jóvenes (18-24 años):
+
+- **online_loan**: Préstamos online, paylater, crédito digital, buy now pay later, deuda de consumo digital
+- **gambling**: Apuestas online, casinos digitales, juegos de azar por internet, apuestas deportivas
+- **investment_fraud**: Fraude de inversión, esquemas Ponzi, estafas con criptomonedas, inversiones fraudulentas
+- **in_game_purchase**: Compras dentro de juegos, microtransacciones, loot boxes, adicción a juegos con compras
+- **multiple**: El artículo trata de varios tipos de explotación simultáneamente
+- **none**: No trata sobre explotación digital económica de jóvenes
+
+Responde SOLO en formato JSON (sin markdown, sin comentarios):
+{{
+  "tipo": "online_loan|gambling|investment_fraud|in_game_purchase|multiple|none",
+  "justificacion": "Breve explicación de 1-2 líneas del porqué",
+  "keywords_encontrados": ["lista", "de", "palabras", "clave", "relevantes"]
+}}"""
+
+        payload = {
+            "model": "sonar",
+            "messages": [
+                {
+                    "role": "system",
+                    "content": system_prompt
+                },
+                {
+                    "role": "user",
+                    "content": user_prompt
+                }
+            ],
+            "max_tokens": 400,
+            "temperature": 0.0,
+        }
+
+        try:
+            response = requests.post(
+                f"{self.base_url}/chat/completions",
+                headers=self.headers,
+                json=payload,
+                timeout=timeout
+            )
+            response.raise_for_status()
+
+            result = response.json()
+            content_result = result['choices'][0]['message']['content'].strip()
+
+            # Limpiar markdown
+            content_result = content_result.replace('```json', '').replace('```', '').strip()
+
+            # Parsear JSON
+            parsed = json.loads(content_result)
+
+            # Validar que tenga tipo
+            if not parsed.get('tipo'):
+                return {
+                    'success': False,
+                    'error': 'Respuesta incompleta: falta tipo de exploitation'
+                }
+
+            return {
+                'success': True,
+                'exploitation': {
+                    'tipo': parsed['tipo'],
+                    'justificacion': parsed.get('justificacion', ''),
+                    'keywords_encontrados': parsed.get('keywords_encontrados', [])
                 }
             }
 
