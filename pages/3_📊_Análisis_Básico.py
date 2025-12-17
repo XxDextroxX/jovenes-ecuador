@@ -469,10 +469,12 @@ st.markdown("---")
 col1, col2, col3 = st.columns(3)
 
 with col2:
-    csv = df_filtered.to_csv(index=False).encode('utf-8')
+    # Agregar BOM (Byte Order Mark) para que Excel detecte UTF-8 correctamente
+    csv = '\ufeff' + df_filtered.to_csv(index=False)
+    csv_bytes = csv.encode('utf-8')
     st.download_button(
         label="📥 Exportar datos filtrados (CSV)",
-        data=csv,
+        data=csv_bytes,
         file_name=f'articulos_analisis_{datetime.now().strftime("%Y%m%d")}.csv',
         mime='text/csv',
         use_container_width=True
