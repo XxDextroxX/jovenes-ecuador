@@ -119,22 +119,25 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
         None: si es duplicado
         False: si hubo error
     """
-    from modules.deduplication import check_duplicate
+    import hashlib
 
     try:
         cursor = conn.cursor()
 
-        # Verificar duplicados
-        duplicate_info = check_duplicate(
-            conn,
-            url=article_result['url'],
-            title=article_result['title'],
-            content=article_result['content']
-        )
+        # Calcular hash del contenido
+        content_hash = hashlib.md5(article_result['content'].encode()).hexdigest()
 
-        if duplicate_info['is_duplicate']:
+        # Verificar duplicados por URL
+        cursor.execute("SELECT id FROM articles WHERE url = %s", (article_result['url'],))
+        if cursor.fetchone():
             cursor.close()
-            return None  # Es duplicado
+            return None  # Es duplicado por URL
+
+        # Verificar duplicados por contenido
+        cursor.execute("SELECT id FROM articles WHERE content_hash = %s", (content_hash,))
+        if cursor.fetchone():
+            cursor.close()
+            return None  # Es duplicado por contenido
 
         # Calcular word_count
         word_count = len(article_result['content'].split())
@@ -156,28 +159,20 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
 
         url_id = cursor.fetchone()[0]
 
-        # Verificar si hay framing (etiquetado automático)
-        has_framing = 'framing' in article_result and article_result['framing']
-        frame = None
-        frame_confidence = None
-        frame_analyzed = False
-
-        if has_framing:
-            frame = article_result['framing'].get('tipo', '')
-            # Usar confianza 'medium' para auto-etiquetado
-            frame_confidence = 0.7
-            frame_analyzed = True
-
         # Verificar si hay exploitation (etiquetado automático)
         has_exploitation = 'exploitation' in article_result and article_result['exploitation']
         exploitation_type = None
         exploitation_confidence = None
         exploitation_analyzed = False
+        exploitation_justification = None
+        exploitation_keywords = None
 
         if has_exploitation:
-            exploitation_type = article_result['exploitation'].get('tipo', '')
-            # Usar confianza 'medium' para auto-etiquetado
-            exploitation_confidence = 0.7
+            exploitation_data = article_result['exploitation']
+            exploitation_type = exploitation_data.get('tipo', '')
+            exploitation_confidence = exploitation_data.get('confianza', 0.7)
+            exploitation_justification = exploitation_data.get('justificacion', '')
+            exploitation_keywords = exploitation_data.get('keywords_encontrados', [])
             exploitation_analyzed = True
 
         # Insertar artículo
@@ -185,11 +180,10 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
             INSERT INTO articles (
                 url_id, url, newspaper, title, author, date_published,
                 content, word_count, search_query, content_hash,
-                sentiment_analyzed, topics_analyzed, frame_analyzed,
-                frame, frame_confidence,
-                exploitation_type, exploitation_confidence, exploitation_analyzed
+                exploitation_type, exploitation_confidence, exploitation_analyzed,
+                exploitation_justification, exploitation_keywords, exploitation_analyzed_at
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, FALSE, FALSE, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (url) DO UPDATE
             SET title = EXCLUDED.title,
                 author = EXCLUDED.author,
@@ -197,12 +191,12 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
                 content = EXCLUDED.content,
                 word_count = EXCLUDED.word_count,
                 content_hash = EXCLUDED.content_hash,
-                frame_analyzed = EXCLUDED.frame_analyzed,
-                frame = EXCLUDED.frame,
-                frame_confidence = EXCLUDED.frame_confidence,
                 exploitation_type = EXCLUDED.exploitation_type,
                 exploitation_confidence = EXCLUDED.exploitation_confidence,
-                exploitation_analyzed = EXCLUDED.exploitation_analyzed
+                exploitation_analyzed = EXCLUDED.exploitation_analyzed,
+                exploitation_justification = EXCLUDED.exploitation_justification,
+                exploitation_keywords = EXCLUDED.exploitation_keywords,
+                exploitation_analyzed_at = EXCLUDED.exploitation_analyzed_at
             RETURNING id
         """, (
             url_id,
@@ -214,13 +208,13 @@ def save_perplexity_article(article_result, conn, newspaper, search_query):
             article_result['content'],
             word_count,
             search_query or '',
-            duplicate_info['content_hash'],
-            frame_analyzed,
-            frame,
-            frame_confidence,
+            content_hash,
             exploitation_type,
             exploitation_confidence,
-            exploitation_analyzed
+            exploitation_analyzed,
+            exploitation_justification,
+            exploitation_keywords,
+            datetime.now() if exploitation_analyzed else None
         ))
 
         article_id = cursor.fetchone()[0]
@@ -307,7 +301,7 @@ with st.sidebar:
         auto_label = st.checkbox(
             "🏷️ Etiquetar automáticamente (Recomendado)",
             value=True,
-            help="Analiza el framing durante la extracción (ahorra tiempo y costos).\n\n" +
+            help="Analiza el tipo de explotación durante la extracción (ahorra tiempo y costos).\n\n" +
                  "Si está activado: Extrae + Etiqueta en 1 paso (más rápido)\n" +
                  "Si NO está activado: Solo extrae (puedes etiquetar después)"
         )
@@ -536,9 +530,9 @@ with col1:
                             stats['guardados'] += 1
                             with status_container:
                                 # Mensaje con o sin etiquetado
-                                if use_perplexity and auto_label and 'framing' in result:
-                                    framing_tipo = result['framing'].get('tipo', 'desconocido')
-                                    st.success(f"✅ [{i+1}/{total}] Guardado y etiquetado ({framing_tipo}): {result['title'][:40]}...")
+                                if use_perplexity and auto_label and 'exploitation' in result:
+                                    exploitation_tipo = result['exploitation'].get('tipo', 'none')
+                                    st.success(f"✅ [{i+1}/{total}] Guardado y etiquetado ({exploitation_tipo}): {result['title'][:40]}...")
                                 else:
                                     st.success(f"✅ [{i+1}/{total}] Guardado: {result['title'][:50]}...")
                         elif article_id is None:

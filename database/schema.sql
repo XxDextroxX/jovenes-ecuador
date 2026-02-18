@@ -1,6 +1,6 @@
 -- ============================================
--- SCHEMA COMPLETO - Base de Datos de Análisis Mediático
--- Última actualización: 2025-10-16
+-- SCHEMA SIMPLIFICADO - Base de Datos de Análisis Mediático
+-- SOLO EXPLOITATION - Última actualización: 2026-01-03
 -- ============================================
 
 -- Tabla para URLs pendientes de scraping
@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS pending_urls (
     retry_count INTEGER DEFAULT 0
 );
 
--- Tabla para artículos scrapeados
+-- Tabla para artículos scrapeados (SIMPLIFICADA - SOLO EXPLOITATION)
 CREATE TABLE IF NOT EXISTS articles (
     id SERIAL PRIMARY KEY,
     url_id INTEGER REFERENCES pending_urls(id),
@@ -30,49 +30,46 @@ CREATE TABLE IF NOT EXISTS articles (
     content TEXT,
     word_count INTEGER,
     search_query TEXT,
-    -- Columnas de sentimiento (FASE 2)
-    sentiment TEXT,
-    sentiment_score REAL,
-    sentiment_analyzed BOOLEAN DEFAULT FALSE,
-    -- Columnas de topic modeling (FASE 3)
-    topic_id INTEGER,
-    topic_probability REAL,
-    topics_analyzed BOOLEAN DEFAULT FALSE,
-    -- Columnas de framing (FASE 4)
-    frame TEXT,
-    frame_confidence REAL,
-    frame_analyzed BOOLEAN DEFAULT FALSE
-);
 
--- Tabla para almacenar temas (topics) identificados
-CREATE TABLE IF NOT EXISTS topics (
-    id SERIAL PRIMARY KEY,
-    topic_number INTEGER NOT NULL UNIQUE,
-    topic_name TEXT,
-    keywords TEXT[], -- Array de palabras clave del tema
-    description TEXT,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
+    -- ============================================
+    -- COLUMNAS DE EXPLOITATION - PERPLEXITY
+    -- ============================================
+    exploitation_type TEXT,
+    exploitation_confidence REAL,
+    exploitation_analyzed BOOLEAN DEFAULT FALSE,
+    exploitation_justification TEXT,
+    exploitation_keywords TEXT[],
+    exploitation_analyzed_at TIMESTAMP,
 
--- Tabla para relación muchos a muchos: artículos y temas
-CREATE TABLE IF NOT EXISTS article_topics (
-    id SERIAL PRIMARY KEY,
-    article_id INTEGER REFERENCES articles(id) ON DELETE CASCADE,
-    topic_id INTEGER REFERENCES topics(id) ON DELETE CASCADE,
-    probability REAL,
-    UNIQUE(article_id, topic_id)
-);
+    -- ============================================
+    -- COLUMNAS DE EXPLOITATION - OPENROUTER XIAOMI
+    -- ============================================
+    exploitation_xiaomi_type TEXT,
+    exploitation_xiaomi_confidence REAL,
+    exploitation_xiaomi_analyzed BOOLEAN DEFAULT FALSE,
+    exploitation_xiaomi_justification TEXT,
+    exploitation_xiaomi_keywords TEXT[],
+    exploitation_xiaomi_analyzed_at TIMESTAMP,
 
--- Tabla para etiquetado manual de framing (FASE 4)
-CREATE TABLE IF NOT EXISTS training_framing (
-    id SERIAL PRIMARY KEY,
-    article_id INTEGER REFERENCES articles(id) ON DELETE CASCADE,
-    frame_label TEXT NOT NULL,
-    labeled_by TEXT DEFAULT 'manual',
-    labeled_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    confidence TEXT DEFAULT 'high',
-    notes TEXT,
-    UNIQUE(article_id)
+    -- ============================================
+    -- COLUMNAS DE EXPLOITATION - OPENROUTER NVIDIA
+    -- ============================================
+    exploitation_nvidia_type TEXT,
+    exploitation_nvidia_confidence REAL,
+    exploitation_nvidia_analyzed BOOLEAN DEFAULT FALSE,
+    exploitation_nvidia_justification TEXT,
+    exploitation_nvidia_keywords TEXT[],
+    exploitation_nvidia_analyzed_at TIMESTAMP,
+
+    -- ============================================
+    -- COLUMNAS DE EXPLOITATION - OPENROUTER ALLEN
+    -- ============================================
+    exploitation_allen_type TEXT,
+    exploitation_allen_confidence REAL,
+    exploitation_allen_analyzed BOOLEAN DEFAULT FALSE,
+    exploitation_allen_justification TEXT,
+    exploitation_allen_keywords TEXT[],
+    exploitation_allen_analyzed_at TIMESTAMP
 );
 
 -- Tabla para keywords dinámicas
@@ -89,30 +86,32 @@ CREATE TABLE IF NOT EXISTS keywords (
 
 -- Insertar keywords por defecto
 INSERT INTO keywords (keyword, category, created_by) VALUES
--- Problemáticas financieras
-('criptomoneda', 'financiero', 'system'),
-('bitcoin', 'financiero', 'system'),
-('préstamo informal', 'financiero', 'system'),
-('gota a gota', 'financiero', 'system'),
-('estafa piramidal', 'financiero', 'system'),
-('pirámide financiera', 'financiero', 'system'),
-('apuesta online', 'financiero', 'system'),
-('casino online', 'financiero', 'system'),
-('juego de azar', 'financiero', 'system'),
-('deuda', 'financiero', 'system'),
-('usura', 'financiero', 'system'),
-('fraude financiero', 'financiero', 'system'),
-('inversión fraudulenta', 'financiero', 'system'),
-('esquema ponzi', 'financiero', 'system'),
+-- Problemáticas financieras digitales
+('préstamo online', 'exploitation', 'system'),
+('paylater', 'exploitation', 'system'),
+('buy now pay later', 'exploitation', 'system'),
+('chulco digital', 'exploitation', 'system'),
+('apuesta online', 'exploitation', 'system'),
+('casino online', 'exploitation', 'system'),
+('juego de azar online', 'exploitation', 'system'),
+('criptomoneda', 'exploitation', 'system'),
+('bitcoin estafa', 'exploitation', 'system'),
+('esquema ponzi', 'exploitation', 'system'),
+('pirámide financiera', 'exploitation', 'system'),
+('inversión fraudulenta', 'exploitation', 'system'),
+('microtransacción', 'exploitation', 'system'),
+('loot box', 'exploitation', 'system'),
+('compras en juegos', 'exploitation', 'system'),
+('gota a gota', 'exploitation', 'system'),
+('usura digital', 'exploitation', 'system'),
 -- Grupos demográficos
 ('jóvenes', 'demográfico', 'system'),
 ('adolescentes', 'demográfico', 'system'),
 ('juventud', 'demográfico', 'system'),
 ('estudiantes', 'demográfico', 'system'),
-('millennials', 'demográfico', 'system'),
 ('generación z', 'demográfico', 'system'),
 ('gen z', 'demográfico', 'system'),
-('universitarios', 'demográfico', 'system')
+('millennials', 'demográfico', 'system')
 ON CONFLICT (keyword) DO NOTHING;
 
 -- Índices para optimizar consultas
@@ -122,52 +121,66 @@ CREATE INDEX IF NOT EXISTS idx_pending_urls_scraped ON pending_urls(scraped);
 
 CREATE INDEX IF NOT EXISTS idx_articles_newspaper ON articles(newspaper);
 CREATE INDEX IF NOT EXISTS idx_articles_url_id ON articles(url_id);
-CREATE INDEX IF NOT EXISTS idx_articles_sentiment ON articles(sentiment);
-CREATE INDEX IF NOT EXISTS idx_articles_sentiment_analyzed ON articles(sentiment_analyzed);
-CREATE INDEX IF NOT EXISTS idx_articles_topic_id ON articles(topic_id);
-CREATE INDEX IF NOT EXISTS idx_articles_topics_analyzed ON articles(topics_analyzed);
-CREATE INDEX IF NOT EXISTS idx_articles_frame ON articles(frame);
-CREATE INDEX IF NOT EXISTS idx_articles_frame_analyzed ON articles(frame_analyzed);
 CREATE INDEX IF NOT EXISTS idx_articles_date_scraped ON articles(date_scraped);
 
-CREATE INDEX IF NOT EXISTS idx_article_topics_article ON article_topics(article_id);
-CREATE INDEX IF NOT EXISTS idx_article_topics_topic ON article_topics(topic_id);
+-- Índices para exploitation - Perplexity
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_type ON articles(exploitation_type);
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_analyzed ON articles(exploitation_analyzed);
 
-CREATE INDEX IF NOT EXISTS idx_training_framing_article ON training_framing(article_id);
-CREATE INDEX IF NOT EXISTS idx_training_framing_label ON training_framing(frame_label);
+-- Índices para exploitation - Xiaomi
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_xiaomi_type ON articles(exploitation_xiaomi_type);
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_xiaomi_analyzed ON articles(exploitation_xiaomi_analyzed);
+
+-- Índices para exploitation - Nvidia
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_nvidia_type ON articles(exploitation_nvidia_type);
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_nvidia_analyzed ON articles(exploitation_nvidia_analyzed);
+
+-- Índices para exploitation - Allen
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_allen_type ON articles(exploitation_allen_type);
+CREATE INDEX IF NOT EXISTS idx_articles_exploitation_allen_analyzed ON articles(exploitation_allen_analyzed);
 
 CREATE INDEX IF NOT EXISTS idx_keywords_active ON keywords(active);
 CREATE INDEX IF NOT EXISTS idx_keywords_category ON keywords(category);
-CREATE INDEX IF NOT EXISTS idx_keywords_keyword ON keywords(keyword);
 
 -- ============================================
 -- VISTAS ÚTILES
 -- ============================================
 
--- Vista de artículos con información completa de análisis
-CREATE OR REPLACE VIEW v_articles_analysis AS
+-- Vista de comparación de modelos
+CREATE OR REPLACE VIEW v_model_comparison AS
 SELECT
     a.id,
     a.url,
     a.newspaper,
     a.title,
-    a.author,
     a.date_published,
-    a.date_scraped,
     a.word_count,
-    a.sentiment,
-    a.sentiment_score,
-    a.sentiment_analyzed,
-    a.topic_id,
-    t.topic_name,
-    t.keywords as topic_keywords,
-    a.topic_probability,
-    a.topics_analyzed,
-    a.frame,
-    a.frame_confidence,
-    a.frame_analyzed
+    -- Perplexity
+    a.exploitation_type as perplexity_type,
+    a.exploitation_confidence as perplexity_confidence,
+    a.exploitation_analyzed as perplexity_analyzed,
+    -- Xiaomi
+    a.exploitation_xiaomi_type as xiaomi_type,
+    a.exploitation_xiaomi_confidence as xiaomi_confidence,
+    a.exploitation_xiaomi_analyzed as xiaomi_analyzed,
+    -- Nvidia
+    a.exploitation_nvidia_type as nvidia_type,
+    a.exploitation_nvidia_confidence as nvidia_confidence,
+    a.exploitation_nvidia_analyzed as nvidia_analyzed,
+    -- Allen
+    a.exploitation_allen_type as allen_type,
+    a.exploitation_allen_confidence as allen_confidence,
+    a.exploitation_allen_analyzed as allen_analyzed,
+    -- Comparación
+    CASE
+        WHEN a.exploitation_type = a.exploitation_xiaomi_type
+         AND a.exploitation_type = a.exploitation_nvidia_type
+         AND a.exploitation_type = a.exploitation_allen_type
+        THEN TRUE
+        ELSE FALSE
+    END as all_models_agree
 FROM articles a
-LEFT JOIN topics t ON a.topic_id = t.id;
+WHERE a.content IS NOT NULL;
 
 -- Vista de estadísticas por periódico
 CREATE OR REPLACE VIEW v_newspaper_stats AS
@@ -175,13 +188,13 @@ SELECT
     newspaper,
     COUNT(*) as total_articles,
     AVG(word_count) as avg_word_count,
-    COUNT(*) FILTER (WHERE sentiment_analyzed = TRUE) as sentiment_analyzed_count,
-    COUNT(*) FILTER (WHERE topics_analyzed = TRUE) as topics_analyzed_count,
-    COUNT(*) FILTER (WHERE frame_analyzed = TRUE) as frame_analyzed_count,
-    AVG(sentiment_score) FILTER (WHERE sentiment_analyzed = TRUE) as avg_sentiment,
-    COUNT(*) FILTER (WHERE sentiment = 'positive') as positive_count,
-    COUNT(*) FILTER (WHERE sentiment = 'neutral') as neutral_count,
-    COUNT(*) FILTER (WHERE sentiment = 'negative') as negative_count
+    COUNT(*) FILTER (WHERE exploitation_analyzed = TRUE) as perplexity_analyzed,
+    COUNT(*) FILTER (WHERE exploitation_xiaomi_analyzed = TRUE) as xiaomi_analyzed,
+    COUNT(*) FILTER (WHERE exploitation_nvidia_analyzed = TRUE) as nvidia_analyzed,
+    COUNT(*) FILTER (WHERE exploitation_allen_analyzed = TRUE) as allen_analyzed,
+    COUNT(*) FILTER (WHERE exploitation_type = 'online_loan') as online_loan_count,
+    COUNT(*) FILTER (WHERE exploitation_type = 'gambling') as gambling_count,
+    COUNT(*) FILTER (WHERE exploitation_type = 'investment_fraud') as fraud_count
 FROM articles
 GROUP BY newspaper;
 
@@ -189,18 +202,11 @@ GROUP BY newspaper;
 -- COMENTARIOS
 -- ============================================
 
-COMMENT ON TABLE pending_urls IS 'URLs encontradas por Perplexity API pendientes de scraping';
-COMMENT ON TABLE articles IS 'Artículos scrapeados con análisis de sentimiento, topics y framing';
-COMMENT ON TABLE topics IS 'Temas identificados mediante topic modeling (BERTopic/LDA)';
-COMMENT ON TABLE article_topics IS 'Relación muchos a muchos entre artículos y temas';
-COMMENT ON TABLE training_framing IS 'Artículos etiquetados manualmente para entrenamiento del clasificador de framing';
+COMMENT ON TABLE pending_urls IS 'URLs encontradas por Google/Perplexity API pendientes de scraping';
+COMMENT ON TABLE articles IS 'Artículos scrapeados con análisis de exploitation por 4 modelos';
 COMMENT ON TABLE keywords IS 'Keywords dinámicas para búsqueda de noticias';
 
-COMMENT ON COLUMN articles.sentiment IS 'Sentimiento: positive, neutral, negative';
-COMMENT ON COLUMN articles.sentiment_score IS 'Score de sentimiento (0-1)';
-COMMENT ON COLUMN articles.topic_id IS 'ID del tema principal asignado';
-COMMENT ON COLUMN articles.frame IS 'Frame detectado: victimization, responsibility, both, none';
-COMMENT ON COLUMN articles.frame_confidence IS 'Confianza del clasificador de frames (0-1)';
-COMMENT ON COLUMN training_framing.frame_label IS 'Etiqueta manual: victimization, responsibility, both, none';
-COMMENT ON COLUMN keywords.active IS 'Si la keyword está activa para búsquedas';
-COMMENT ON COLUMN keywords.usage_count IS 'Número de veces que se ha usado en búsquedas';
+COMMENT ON COLUMN articles.exploitation_type IS 'Tipo de exploitation detectado por Perplexity';
+COMMENT ON COLUMN articles.exploitation_xiaomi_type IS 'Tipo de exploitation detectado por Xiaomi MiMo';
+COMMENT ON COLUMN articles.exploitation_nvidia_type IS 'Tipo de exploitation detectado por Nvidia Nemotron';
+COMMENT ON COLUMN articles.exploitation_allen_type IS 'Tipo de exploitation detectado by AllenAI Olmo';

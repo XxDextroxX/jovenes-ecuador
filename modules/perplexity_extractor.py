@@ -58,7 +58,7 @@ Extrae información estructurada de artículos de noticias en español.
 Devuelve SOLO el JSON solicitado, sin texto adicional."""
 
         if auto_label:
-            # Prompt con etiquetado automático (framing + exploitation)
+            # Prompt con etiquetado automático (solo exploitation)
             user_prompt = f"""Lee este artículo y extrae la siguiente información:
 
 URL: {url}
@@ -70,12 +70,7 @@ Extrae:
 4. **Contenido completo** del artículo (texto limpio, sin HTML ni scripts)
 5. **Resumen** en 2-3 oraciones del contenido principal
 6. **Keywords** (5-7 palabras clave que describan el tema)
-7. **Análisis de Framing**: Analiza cómo el artículo presenta a los jóvenes:
-   - **VICTIMIZACIÓN**: Los presenta como víctimas de circunstancias, sistema, sociedad
-   - **RESPONSABILIDAD**: Los presenta como responsables de su situación, culpables
-   - **MIXTO**: Combina ambos enfoques
-   - **NINGUNO**: No aplica ningún encuadre claro
-8. **Tipo de Explotación Digital**: Identifica si el artículo trata sobre explotación económica digital de jóvenes:
+7. **Tipo de Explotación Digital**: Identifica si el artículo trata sobre explotación económica digital de jóvenes:
    - **online_loan**: Préstamos online, paylater, crédito digital, buy now pay later, deuda de consumo digital
    - **gambling**: Apuestas online, casinos digitales, juegos de azar por internet
    - **investment_fraud**: Fraude de inversión, esquemas Ponzi, estafas con criptomonedas, inversiones fraudulentas
@@ -91,12 +86,9 @@ Responde SOLO en formato JSON (sin markdown, sin comentarios):
   "contenido": "texto completo del artículo...",
   "resumen": "resumen en 2-3 oraciones",
   "keywords": ["palabra1", "palabra2", "palabra3"],
-  "framing": {{
-    "tipo": "victimizacion|responsabilidad|mixto|ninguno",
-    "justificacion": "Breve explicación de 1-2 líneas"
-  }},
   "exploitation": {{
     "tipo": "online_loan|gambling|investment_fraud|in_game_purchase|multiple|none",
+    "confianza": 0.85,
     "justificacion": "Breve explicación de por qué se clasifica así",
     "keywords_encontrados": ["palabras clave relevantes del texto"]
   }}
@@ -216,124 +208,6 @@ Responde SOLO en formato JSON (sin markdown, sin comentarios):
                 'success': False,
                 'error': f'Error inesperado: {str(e)[:100]}',
                 'url': url
-            }
-
-    def analyze_framing_only(self, title: str, content: str, timeout: int = 20) -> Dict:
-        """
-        Analiza SOLO el framing de un artículo ya extraído (no extrae contenido)
-
-        Args:
-            title: Título del artículo
-            content: Contenido completo del artículo
-            timeout: Timeout en segundos
-
-        Returns:
-            Dict con:
-                - success: bool
-                - framing: Dict con tipo y justificacion
-                - error: str (si hay error)
-        """
-        system_prompt = """Eres un experto en análisis de encuadres (framing) periodísticos.
-Analiza cómo el artículo presenta a los jóvenes.
-Devuelve SOLO el JSON solicitado, sin texto adicional."""
-
-        user_prompt = f"""Analiza el siguiente artículo y determina su FRAMING:
-
-**Título:** {title}
-
-**Contenido:** {content[:2000]}
-
-**Análisis de Framing**: ¿Cómo presenta el artículo a los jóvenes?
-
-- **victimizacion**: Los presenta como víctimas de circunstancias, sistema, sociedad (sin agencia, pasivos, afectados)
-- **responsabilidad**: Los presenta como responsables de su situación, culpables, con agencia (activos, decisores)
-- **mixto**: Combina ambos enfoques en el mismo artículo
-- **ninguno**: No aplica ningún encuadre claro, puramente informativo
-
-Responde SOLO en formato JSON (sin markdown, sin comentarios):
-{{
-  "tipo": "victimizacion|responsabilidad|mixto|ninguno",
-  "justificacion": "Breve explicación de 1-2 líneas del porqué"
-}}"""
-
-        payload = {
-            "model": "sonar",
-            "messages": [
-                {
-                    "role": "system",
-                    "content": system_prompt
-                },
-                {
-                    "role": "user",
-                    "content": user_prompt
-                }
-            ],
-            "max_tokens": 300,
-            "temperature": 0.0,
-        }
-
-        try:
-            response = requests.post(
-                f"{self.base_url}/chat/completions",
-                headers=self.headers,
-                json=payload,
-                timeout=timeout
-            )
-            response.raise_for_status()
-
-            result = response.json()
-            content_result = result['choices'][0]['message']['content'].strip()
-
-            # Limpiar markdown
-            content_result = content_result.replace('```json', '').replace('```', '').strip()
-
-            # Parsear JSON
-            parsed = json.loads(content_result)
-
-            # Validar que tenga tipo
-            if not parsed.get('tipo'):
-                return {
-                    'success': False,
-                    'error': 'Respuesta incompleta: falta tipo de framing'
-                }
-
-            # Mapear tipos a formato de BD
-            tipo_map = {
-                'victimizacion': 'victimization',
-                'responsabilidad': 'responsibility',
-                'mixto': 'both',
-                'ninguno': 'none'
-            }
-
-            tipo_bd = tipo_map.get(parsed['tipo'].lower(), parsed['tipo'].lower())
-
-            return {
-                'success': True,
-                'framing': {
-                    'tipo': tipo_bd,
-                    'justificacion': parsed.get('justificacion', '')
-                }
-            }
-
-        except requests.exceptions.Timeout:
-            return {
-                'success': False,
-                'error': f'Timeout después de {timeout}s'
-            }
-        except requests.exceptions.RequestException as e:
-            return {
-                'success': False,
-                'error': f'Error de API: {str(e)[:100]}'
-            }
-        except json.JSONDecodeError as e:
-            return {
-                'success': False,
-                'error': f'Error al parsear JSON: {str(e)[:100]}'
-            }
-        except Exception as e:
-            return {
-                'success': False,
-                'error': f'Error inesperado: {str(e)[:100]}'
             }
 
     def analyze_exploitation_only(self, title: str, content: str, timeout: int = 20) -> Dict:

@@ -14,7 +14,6 @@ sys.path.insert(0, str(ROOT_DIR))
 from modules.perplexity_search import PerplexitySearcher
 from modules.google_search import GoogleSearcher
 from config.newspapers import NEWSPAPERS
-from scripts.init_database import init_database
 import psycopg2
 from datetime import datetime
 import os
@@ -142,14 +141,20 @@ st.markdown("---")
 with st.sidebar:
     st.header("⚙️ Configuración")
 
+    # Verificar conexión a BD simple
     if not st.session_state.db_initialized:
-        with st.spinner("Inicializando base de datos..."):
-            if init_database():
-                st.session_state.db_initialized = True
-                st.success("✓ Base de datos lista")
-            else:
-                st.error("✗ Error al inicializar BD")
-                st.stop()
+        try:
+            conn = get_db_connection()
+            cursor = conn.cursor()
+            # Solo verificar que la tabla existe
+            cursor.execute("SELECT 1 FROM keywords LIMIT 1")
+            cursor.close()
+            conn.close()
+            st.session_state.db_initialized = True
+        except Exception as e:
+            st.error(f"✗ Error de conexión a BD: {str(e)}")
+            st.info("💡 Asegúrate de que Docker Compose esté corriendo: `docker-compose up -d`")
+            st.stop()
 
     st.markdown("---")
 
