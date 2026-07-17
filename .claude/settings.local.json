@@ -18,7 +18,12 @@
       "Bash(touch:*)",
       "Bash(curl:*)",
       "Bash(find:*)",
-      "Bash(python scripts/migrate_add_openrouter_models.py:*)"
+      "Bash(python scripts/migrate_add_openrouter_models.py:*)",
+      "Bash(docker exec:*)",
+      "Bash(docker ps:*)",
+      "Bash(docker cp news-streamlit:/app/exports/reporte_completo_20260305_162351.xlsx /home/dextrox/development/jovenes-ecuador/reporte_completo.xlsx)",
+      "Bash(docker cp news-streamlit:/app/exports/reporte_completo_20260305_162351.csv /home/dextrox/development/jovenes-ecuador/reporte_completo.csv)",
+      "Bash(ls -lh /home/dextrox/development/jovenes-ecuador/reporte_completo.*)"
     ],
     "deny": [],
     "ask": []

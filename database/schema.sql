@@ -210,3 +210,13 @@ COMMENT ON COLUMN articles.exploitation_type IS 'Tipo de exploitation detectado 
 COMMENT ON COLUMN articles.exploitation_xiaomi_type IS 'Tipo de exploitation detectado por Xiaomi MiMo';
 COMMENT ON COLUMN articles.exploitation_nvidia_type IS 'Tipo de exploitation detectado por Nvidia Nemotron';
 COMMENT ON COLUMN articles.exploitation_allen_type IS 'Tipo de exploitation detectado by AllenAI Olmo';
+
+-- ============================================
+-- ETIQUETADO MANUAL (para comparación vs modelos automáticos)
+-- ============================================
+
+ALTER TABLE articles ADD COLUMN IF NOT EXISTS manual_label TEXT;
+
+CREATE INDEX IF NOT EXISTS idx_articles_manual_label ON articles(manual_label);
+
+COMMENT ON COLUMN articles.manual_label IS 'Etiqueta manual asignada por investigador. Valores: investment_fraud, online_loan, gambling, none. NULL para artículos no revisados aún.';

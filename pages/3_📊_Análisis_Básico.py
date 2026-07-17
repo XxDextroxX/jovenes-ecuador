@@ -134,6 +134,64 @@ def get_top_words(texts, n=20, min_length=5):
 # Título
 st.title("📊 Análisis Básico de Artículos")
 st.markdown("Estadísticas descriptivas y visualizaciones de los artículos scrapeados")
+
+# Botón de exportar CSV
+col1, col2, col3 = st.columns([3, 1, 3])
+
+with col2:
+    if st.button("📥 Exportar CSV", type="primary", use_container_width=True, help="Exporta todos los artículos con clasificación y análisis de sentimientos"):
+        with st.spinner("Generando CSV..."):
+            # Obtener datos completos
+            conn = get_db_connection()
+
+            query = """
+                SELECT
+                    id,
+                    url,
+                    newspaper,
+                    title,
+                    date_published,
+                    date_scraped,
+                    content,
+                    exploitation_type,
+                    exploitation_confidence,
+                    exploitation_justification,
+                    sentiment,
+                    sentiment_score,
+                    manual_label,
+                    relevance,
+                    tragedy_impact,
+                    economic_loss,
+                    youth_related
+                FROM articles
+                ORDER BY date_scraped DESC
+            """
+
+            df_export = pd.read_sql(query, conn)
+            conn.close()
+
+            # Convertir a CSV
+            csv = df_export.to_csv(index=False, encoding='utf-8-sig')
+
+            # Generar nombre de archivo con timestamp
+            timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"jovenes_ecuador_completo_{timestamp}.csv"
+
+            # Botón de descarga
+            st.download_button(
+                label="💾 Descargar CSV",
+                data=csv,
+                file_name=filename,
+                mime="text/csv",
+                use_container_width=True
+            )
+
+            st.success(f"✅ CSV generado: {len(df_export)} artículos")
+
+            # Mostrar preview
+            with st.expander("📋 Vista previa de datos exportados"):
+                st.dataframe(df_export.head(10), use_container_width=True)
+
 st.markdown("---")
 
 # Cargar datos

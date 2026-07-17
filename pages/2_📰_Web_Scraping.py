@@ -22,6 +22,7 @@ from modules.gemini_extractor import GeminiExtractor
 from modules.gemini_filter import GeminiFilter
 from modules.perplexity_extractor import PerplexityExtractor
 from modules.perplexity_filter import PerplexityFilter
+from modules.openai_classifier import OpenAIClassifier
 
 load_dotenv()
 
@@ -249,15 +250,17 @@ with st.sidebar:
         options=[
             "🤖 Gemini (Google AI - Recomendado)",
             "🔍 Perplexity (Mejor para web)",
+            "⚡ OpenAI (Más rápido y económico)",
             "🌐 Web Scraping tradicional"
         ],
         index=0,
-        help="Gemini: Gratis con límites, bueno para análisis\nPerplexity: Especializado en web, más confiable para extracción\nWeb Scraping: Rápido pero limitado"
+        help="Gemini: Gratis con límites\nPerplexity: Especializado en web\nOpenAI: $0.15/1M tokens (10x más barato)\nWeb Scraping: Rápido pero limitado"
     )
 
     use_gemini = "Gemini" in extraction_method
     use_perplexity = "Perplexity" in extraction_method
-    use_ai = use_gemini or use_perplexity
+    use_openai = "OpenAI" in extraction_method
+    use_ai = use_gemini or use_perplexity or use_openai
 
     st.markdown("---")
 
@@ -272,12 +275,17 @@ with st.sidebar:
         st.caption("✓ Especializado en leer contenido web")
         st.caption("✓ Más estable y confiable")
         st.caption("✓ Mejor para extracción masiva")
+    elif use_openai:
+        st.info("⚡ Usando OpenAI GPT-4o-mini")
+        st.caption("✓ Modelo: gpt-4o-mini ($0.15/1M tokens)")
+        st.caption("✓ 10x más barato que Perplexity")
+        st.caption("✓ Rápido y confiable")
     else:
         if selected_newspaper in SCRAPERS:
             st.success(f"✅ Scraper tradicional disponible")
         else:
             st.warning(f"🚧 Scraper en construcción")
-            st.info("💡 Tip: Usa Gemini o Perplexity para este periódico")
+            st.info("💡 Tip: Usa Gemini, Perplexity u OpenAI para este periódico")
 
     st.markdown("---")
 
@@ -410,6 +418,15 @@ with col1:
                     st.error(f"❌ Error al inicializar Perplexity: {e}")
                     st.session_state.scraping_active = False
                     st.stop()
+            elif use_openai:
+                try:
+                    extractor = OpenAIClassifier()
+                    ai_filter = None  # OpenAI usa clasificación directa
+                    st.info("✓ Clasificador OpenAI inicializado")
+                except Exception as e:
+                    st.error(f"❌ Error al inicializar OpenAI: {e}")
+                    st.session_state.scraping_active = False
+                    st.stop()
             else:
                 extractor = SCRAPERS[selected_newspaper]
 
@@ -494,7 +511,7 @@ with col1:
                 # === FASE 2: EXTRACCIÓN DE CONTENIDO (solo si es relevante) ===
                 with status_container:
                     if use_ai:
-                        ai_name = "Gemini" if use_gemini else "Perplexity"
+                        ai_name = "Gemini" if use_gemini else ("OpenAI" if use_openai else "Perplexity")
                         st.info(f"📰 [{i+1}/{total}] Extrayendo contenido con {ai_name}: {url_data['url'][:60]}...")
                     else:
                         st.info(f"🔄 [{i+1}/{total}] Scrapeando: {url_data['url'][:60]}...")
@@ -504,6 +521,21 @@ with col1:
                     # Pasar auto_label si está usando Perplexity
                     if use_perplexity:
                         result = extractor.extract_article_content(url_data['url'], auto_label=auto_label)
+                    elif use_openai:
+                        # OpenAI usa Perplexity para extracción por ahora
+                        # TODO: Implementar extractor nativo de OpenAI
+                        temp_extractor = PerplexityExtractor()
+                        result = temp_extractor.extract_article_content(url_data['url'], auto_label=False)
+                        # Clasificar con OpenAI después
+                        if result['success']:
+                            classification = extractor.classify_exploitation(result['title'], result['content'])
+                            if classification['success']:
+                                result['exploitation'] = {
+                                    'tipo': classification['exploitation_type'],
+                                    'confianza': classification['confidence'],
+                                    'justificacion': classification['justification'],
+                                    'keywords_encontrados': classification.get('keywords', [])
+                                }
                     else:
                         result = extractor.extract_article_content(url_data['url'])
 
@@ -518,7 +550,7 @@ with col1:
                                 check_duplicates=True
                             )
                         else:
-                            # Perplexity: guardar manualmente
+                            # Perplexity u OpenAI: guardar manualmente
                             article_id = save_perplexity_article(
                                 result,
                                 conn,
@@ -530,7 +562,7 @@ with col1:
                             stats['guardados'] += 1
                             with status_container:
                                 # Mensaje con o sin etiquetado
-                                if use_perplexity and auto_label and 'exploitation' in result:
+                                if (use_perplexity or use_openai) and 'exploitation' in result:
                                     exploitation_tipo = result['exploitation'].get('tipo', 'none')
                                     st.success(f"✅ [{i+1}/{total}] Guardado y etiquetado ({exploitation_tipo}): {result['title'][:40]}...")
                                 else:
