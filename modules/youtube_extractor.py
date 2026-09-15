@@ -218,6 +218,9 @@ class YouTubeExtractor:
                 'error': f'Error: {str(e)[:100]}'
             }
 
+    # Tope de videos por término de búsqueda (WP-1 Sección 3.2.1: Tabla 2.2)
+    MAX_RESULTS_PER_QUERY = 250
+
     def search_videos(
         self,
         query: str,
@@ -226,11 +229,12 @@ class YouTubeExtractor:
         order: str = 'relevance'
     ) -> Dict:
         """
-        Busca videos en YouTube.
+        Busca videos en YouTube, paginando automáticamente si max_results > 50
+        (la API de YouTube solo permite 50 resultados por request).
 
         Args:
             query: Consulta de búsqueda
-            max_results: Número máximo de resultados
+            max_results: Número máximo de resultados (tope duro: 250, según WP-1)
             min_duration_seconds: Duración mínima del video (default: 20 min)
             order: Orden de resultados (relevance, date, viewCount, rating)
 
@@ -249,35 +253,50 @@ class YouTubeExtractor:
                 'error': 'YouTube API key no configurada'
             }
 
+        # Aplicar tope duro de 250 videos/keyword (WP-1 Tabla 2.2)
+        max_results = min(max_results, self.MAX_RESULTS_PER_QUERY)
+
         try:
-            # Buscar videos
             # videoDuration: long = >20min, medium = 4-20min, short = <4min
             duration_filter = 'long' if min_duration_seconds >= 1200 else 'medium'
 
-            search_response = self.youtube.search().list(
-                q=query,
-                part='id,snippet',
-                maxResults=max_results,
-                type='video',
-                videoDuration=duration_filter,
-                order=order,
-                relevanceLanguage='es'
-            ).execute()
-
             videos = []
+            page_token = None
 
-            for item in search_response.get('items', []):
-                video_id = item['id']['videoId']
-                snippet = item['snippet']
+            while len(videos) < max_results:
+                remaining = max_results - len(videos)
+                page_size = min(50, remaining)  # 50 = máximo por request de la API
 
-                videos.append({
-                    'video_id': video_id,
-                    'title': snippet.get('title'),
-                    'description': snippet.get('description'),
-                    'channel_title': snippet.get('channelTitle'),
-                    'published_at': snippet.get('publishedAt'),
-                    'url': f'https://www.youtube.com/watch?v={video_id}'
-                })
+                request_kwargs = dict(
+                    q=query,
+                    part='id,snippet',
+                    maxResults=page_size,
+                    type='video',
+                    videoDuration=duration_filter,
+                    order=order,
+                    relevanceLanguage='es'
+                )
+                if page_token:
+                    request_kwargs['pageToken'] = page_token
+
+                search_response = self.youtube.search().list(**request_kwargs).execute()
+
+                for item in search_response.get('items', []):
+                    video_id = item['id']['videoId']
+                    snippet = item['snippet']
+
+                    videos.append({
+                        'video_id': video_id,
+                        'title': snippet.get('title'),
+                        'description': snippet.get('description'),
+                        'channel_title': snippet.get('channelTitle'),
+                        'published_at': snippet.get('publishedAt'),
+                        'url': f'https://www.youtube.com/watch?v={video_id}'
+                    })
+
+                page_token = search_response.get('nextPageToken')
+                if not page_token:
+                    break  # No hay más resultados disponibles
 
             return {
                 'success': True,

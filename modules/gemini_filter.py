@@ -39,7 +39,9 @@ class GeminiFilter:
             )
 
         genai.configure(api_key=api_key)
-        self.model = genai.GenerativeModel('gemini-2.0-flash')
+        # gemini-2.0-flash fue retirado por Google (sept. 2026); se usa el alias
+        # "gemini-flash-latest" para no volver a hardcodear una versión que expire.
+        self.model = genai.GenerativeModel(os.getenv('GEMINI_MODEL', 'gemini-flash-latest'))
 
         # Contexto del proyecto (problemáticas de jóvenes ecuatorianos)
         self.project_context = """

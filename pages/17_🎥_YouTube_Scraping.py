@@ -531,9 +531,10 @@ Ver guía completa en: [CONFIGURACION_YOUTUBE_OPENAI.md](CONFIGURACION_YOUTUBE_O
         max_results = st.number_input(
             "Videos a buscar:",
             min_value=1,
-            max_value=50,
+            max_value=250,
             value=10,
-            help="Máximo 50 videos por búsqueda"
+            help="Tope de 250 por búsqueda (WP-1 Tabla 2.2). Cada 50 videos consume "
+                 "~100 unidades de la cuota diaria de YouTube API (10,000 unidades/día)."
         )
 
     col1, col2 = st.columns(2)
