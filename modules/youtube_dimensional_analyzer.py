@@ -18,8 +18,8 @@ alta probabilidad, un error de redacción no actualizado tras agregar esas 2
 filas a la tabla.
 
 Modelo: el WP-1 especifica "Gemini 3.1 Flash Lite Preview". Se usa el modelo
-configurado en GEMINI_MODEL_YOUTUBE (.env) con fallback a gemini-3.1-flash-lite-preview (el modelo que pide el WP-1),
-que es el mismo ya usado en modules/gemini_extractor.py. Actualiza la
+configurado en GEMINI_MODEL_YOUTUBE (.env) con fallback a gemini-3.1-flash-lite-preview
+(el modelo que pide el WP-1). Actualiza la
 variable de entorno cuando confirmes el nombre exacto del modelo disponible
 en tu cuenta de Google AI Studio.
 """
